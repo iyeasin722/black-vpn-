@@ -13,7 +13,7 @@ class LocalCatalogRepository(private val store: EncryptedProfileStore) : Catalog
     private fun entries(): List<EncryptedProfileStore.Profile> = store.ids().mapNotNull(store::read)
 
     override suspend fun appConfig(): CatalogResult<AppConfig> =
-        CatalogResult.Success(AppConfig("RewireVPN Open Source"))
+        CatalogResult.Success(AppConfig("Black VPN"))
 
     override suspend fun countries(page: Int): CatalogResult<Page<Country>> =
         CatalogResult.Success(Page(listOf(country), 1, 1, 1))

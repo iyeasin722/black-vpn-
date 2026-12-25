@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "RewireVPN Open Source"
+rootProject.name = "Black VPN"
 include(":app")

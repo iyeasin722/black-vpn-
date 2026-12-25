@@ -73,9 +73,12 @@ import com.tahmidx.vpn.ui.components.ServerCard
 import com.tahmidx.vpn.ui.components.SkeletonServerCard
 import com.tahmidx.vpn.ui.locations.GatewayProtocolFilter
 import com.tahmidx.vpn.ui.locations.GatewaySortOrder
+import com.tahmidx.vpn.ui.locations.LatencyEvaluator
 import com.tahmidx.vpn.ui.locations.LatencyViewModel
 import com.tahmidx.vpn.ui.locations.LocationsFilterLogic
 import com.tahmidx.vpn.ui.locations.LocationsUiState
+import com.tahmidx.vpn.ui.locations.PingSummary
+import com.tahmidx.vpn.ui.locations.ServerLatencyState
 import com.tahmidx.vpn.ui.theme.LocalRewireAccent
 import com.tahmidx.vpn.ui.theme.TahmidxMotion
 import com.tahmidx.vpn.ui.theme.TahmidxSpacing
@@ -131,7 +134,11 @@ fun LocationsScreen(
 
     val latencyViewModel: LatencyViewModel = viewModel()
     val latencies by latencyViewModel.latencies.collectAsStateWithLifecycle()
+    val latencyStatuses by latencyViewModel.statuses.collectAsStateWithLifecycle()
     val probing by latencyViewModel.probing.collectAsStateWithLifecycle()
+    val pingSummary = remember(loadedServers, latencyStatuses) {
+        LatencyEvaluator.summarize(loadedServers, latencyStatuses)
+    }
 
     LaunchedEffect(countryMap.keys, servers) {
         if (servers is LoadState.Data) {
@@ -151,9 +158,7 @@ fun LocationsScreen(
         }
     }
 
-    val canProbeLatency = remember(loadedServers) {
-        loadedServers.any { it.connectionAvailable && it.hostnameOrIp.isNotBlank() && it.port in 1..65535 }
-    }
+    val canProbeLatency = pingSummary.testableCount > 0
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         val tablet = maxWidth >= 760.dp
@@ -218,10 +223,19 @@ fun LocationsScreen(
                 selectedServer = selectedServer,
                 selectionMode = selectionMode,
                 connected = selectedServer != null && selectedServer.id == connectedServerId,
-                latencyMs = selectedServer?.let { latencies[it.id] },
+                latencyState = selectedServer?.let { latencyStatuses[it.id] },
                 onDeleteSelected = if (selectedServer != null) onDeleteSelected else null,
                 onImport = onImport,
             )
+
+            if (canProbeLatency) {
+                Spacer(Modifier.height(8.dp))
+                LivePingSummaryStrip(
+                    summary = pingSummary,
+                    probing = probing,
+                    onTestAll = { latencyViewModel.refresh(loadedServers) },
+                )
+            }
 
             if (profileMessage != null) {
                 Text(
@@ -442,6 +456,12 @@ fun LocationsScreen(
                                                     connected = server.id == connectedServerId,
                                                     favorite = server.id in favoriteServerIds,
                                                     latencyMs = latencies[server.id],
+                                                    latencyState = latencyStatuses[server.id],
+                                                    onTestLatency = if (LatencyEvaluator.canProbe(server)) {
+                                                        { latencyViewModel.testServer(server) }
+                                                    } else {
+                                                        null
+                                                    },
                                                     onClick = { onServerSelected(server) },
                                                     onToggleFavorite = { onToggleFavorite(server.id) },
                                                     onConnect = { onServerConnect(server) },
@@ -494,11 +514,63 @@ fun LocationsScreen(
 }
 
 @Composable
+private fun LivePingSummaryStrip(
+    summary: PingSummary,
+    probing: Boolean,
+    onTestAll: () -> Unit,
+) {
+    val accent = LocalRewireAccent.current
+    val scheme = MaterialTheme.colorScheme
+    val statusText = when {
+        probing -> "Testing live ping (${summary.testingCount} active)…"
+        summary.reachableCount > 0 -> buildString {
+            summary.fastestMs?.let { append("Fastest ").append(it).append(" ms") }
+            summary.averageMs?.let {
+                if (isNotEmpty()) append(" · ")
+                append("Avg ").append(it).append(" ms")
+            }
+            append(" · ${summary.reachableCount}/${summary.testableCount} online")
+        }
+        summary.unreachableCount > 0 -> "No gateways responded (${summary.unreachableCount} timeout)"
+        else -> "Tap any node or Test all for live TCP ping"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("locations_ping_summary")
+            .clip(RoundedCornerShape(12.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.35f))
+            .padding(start = 12.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = statusText,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = scheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = onTestAll,
+            enabled = !probing,
+            modifier = Modifier.testTag("locations_test_all_ping_button"),
+        ) {
+            Text(
+                text = if (probing) "Testing…" else "Test all",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (probing) scheme.onSurfaceVariant else accent.content,
+            )
+        }
+    }
+}
+
+@Composable
 private fun ActiveGatewayCard(
     selectedServer: CatalogServer?,
     selectionMode: ServerSelectionMode,
     connected: Boolean,
-    latencyMs: Long?,
+    latencyState: ServerLatencyState?,
     onDeleteSelected: (() -> Unit)?,
     onImport: () -> Unit,
 ) {
@@ -577,7 +649,12 @@ private fun ActiveGatewayCard(
                                 null
                             }
                         if (!endpoint.isNullOrBlank()) append(" · ").append(endpoint)
-                        if (latencyMs != null) append(" · ").append(latencyMs).append(" ms")
+                        when (latencyState) {
+                            is ServerLatencyState.Reachable -> append(" · ").append(latencyState.latencyMs).append(" ms")
+                            ServerLatencyState.Testing -> append(" · testing…")
+                            ServerLatencyState.Unreachable -> append(" · timeout")
+                            else -> Unit
+                        }
                     }
                     Text(
                         text = details,

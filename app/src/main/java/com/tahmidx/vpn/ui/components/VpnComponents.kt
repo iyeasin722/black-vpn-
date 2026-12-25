@@ -30,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -39,6 +40,9 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -60,6 +64,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.tahmidx.vpn.R
 import com.tahmidx.vpn.data.CatalogServer
+import com.tahmidx.vpn.ui.locations.LatencyEvaluator
+import com.tahmidx.vpn.ui.locations.LatencyQuality
+import com.tahmidx.vpn.ui.locations.ServerLatencyState
 import com.tahmidx.vpn.ui.model.ConnectionStatus
 import com.tahmidx.vpn.ui.theme.LocalRewireAccent
 import com.tahmidx.vpn.ui.theme.TahmidxMotion
@@ -380,6 +387,8 @@ fun ServerCard(
     connected: Boolean = false,
     favorite: Boolean = false,
     latencyMs: Long? = null,
+    latencyState: ServerLatencyState? = null,
+    onTestLatency: (() -> Unit)? = null,
     onToggleFavorite: (() -> Unit)? = null,
     onConnect: (() -> Unit)? = null,
 ) {
@@ -393,6 +402,11 @@ fun ServerCard(
             server.hostnameOrIp.isNotBlank() -> server.hostnameOrIp
             else -> null
         }
+    }
+    val effectiveLatencyState = latencyState ?: when {
+        latencyMs != null -> ServerLatencyState.Reachable(latencyMs, 0L)
+        !LatencyEvaluator.canProbe(server) -> ServerLatencyState.Unavailable
+        else -> ServerLatencyState.Idle
     }
     Row(
         modifier = modifier
@@ -411,7 +425,13 @@ fun ServerCard(
                     append(server.country.name).append(", ").append(server.name)
                     if (endpointLabel != null) append(", ").append(endpointLabel)
                     append(", ").append(server.availability)
-                    if (latencyMs != null) append(", ").append(latencyMs).append(" milliseconds")
+                    when (effectiveLatencyState) {
+                        is ServerLatencyState.Reachable ->
+                            append(", ping ").append(effectiveLatencyState.latencyMs).append(" milliseconds")
+                        ServerLatencyState.Testing -> append(", testing ping")
+                        ServerLatencyState.Unreachable -> append(", ping timeout")
+                        else -> Unit
+                    }
                     if (favorite) append(", favorite")
                     if (connected) append(", connected") else if (selected) append(", selected")
                 }
@@ -457,9 +477,14 @@ fun ServerCard(
                 overflow = TextOverflow.Ellipsis,
             )
         }
-        if (latencyMs != null) {
-            Spacer(Modifier.width(6.dp))
-            LatencySignalLabel(latencyMs = latencyMs)
+        if (effectiveLatencyState !is ServerLatencyState.Unavailable) {
+            Spacer(Modifier.width(4.dp))
+            PingStatusChip(
+                serverId = server.id,
+                serverName = server.name,
+                state = effectiveLatencyState,
+                onTest = onTestLatency,
+            )
         }
         if (onToggleFavorite != null) {
             IconButton(
@@ -504,34 +529,129 @@ fun ServerCard(
 }
 
 @Composable
-private fun LatencySignalLabel(latencyMs: Long) {
+private fun PingStatusChip(
+    serverId: Long,
+    serverName: String,
+    state: ServerLatencyState,
+    onTest: (() -> Unit)?,
+) {
     val accent = LocalRewireAccent.current
     val scheme = MaterialTheme.colorScheme
-    val dotColor = when {
-        latencyMs < 90L -> accent.fill
-        latencyMs < 220L -> scheme.onSurfaceVariant
-        else -> scheme.error.copy(alpha = 0.85f)
+    val testAction = onTest?.takeIf { state !is ServerLatencyState.Testing }
+    val chipContentDescription = when (state) {
+        is ServerLatencyState.Reachable -> "Ping ${state.latencyMs} milliseconds for $serverName. Tap to retest."
+        ServerLatencyState.Testing -> "Testing ping for $serverName"
+        ServerLatencyState.Unreachable -> "Ping timeout for $serverName. Tap to retry."
+        ServerLatencyState.Idle -> "Test live ping for $serverName"
+        ServerLatencyState.Unavailable -> "Ping unavailable"
     }
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    Box(
         modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(scheme.surfaceVariant.copy(alpha = 0.5f))
-            .padding(horizontal = 6.dp, vertical = 3.dp),
+            .testTag("server_ping_$serverId")
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(8.dp))
+            .background(
+                when (state) {
+                    is ServerLatencyState.Unreachable -> scheme.errorContainer.copy(alpha = 0.25f)
+                    else -> scheme.surfaceVariant.copy(alpha = 0.5f)
+                },
+            )
+            .then(
+                if (testAction != null) {
+                    Modifier.clickable(role = Role.Button, onClick = testAction)
+                } else {
+                    Modifier
+                },
+            )
+            .semantics { contentDescription = chipContentDescription }
+            .padding(horizontal = 7.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center,
     ) {
-        Box(
-            Modifier
-                .size(5.dp)
-                .clip(CircleShape)
-                .background(dotColor),
-        )
-        Text(
-            text = "$latencyMs ms",
-            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-            color = scheme.onSurfaceVariant,
-            maxLines = 1,
-        )
+        when (state) {
+            ServerLatencyState.Testing -> Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(11.dp),
+                    strokeWidth = 1.6.dp,
+                    color = accent.content,
+                )
+                Text(
+                    text = "…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = scheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+            }
+
+            is ServerLatencyState.Reachable -> {
+                val quality = LatencyEvaluator.qualityFor(state.latencyMs)
+                val activeColor = when (quality) {
+                    LatencyQuality.EXCELLENT, LatencyQuality.GOOD -> accent.fill
+                    LatencyQuality.FAIR -> scheme.onSurfaceVariant
+                    LatencyQuality.SLOW -> scheme.error
+                }
+                val bars = LatencyEvaluator.barsFor(state.latencyMs)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    PingSignalBars(
+                        filledBars = bars,
+                        activeColor = activeColor,
+                        inactiveColor = scheme.outlineVariant.copy(alpha = 0.55f),
+                    )
+                    Text(
+                        text = "${state.latencyMs} ms",
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (quality == LatencyQuality.SLOW) scheme.error else scheme.onSurface,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                    )
+                }
+            }
+
+            ServerLatencyState.Unreachable -> Text(
+                text = "Timeout",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.error.copy(alpha = 0.9f),
+                maxLines = 1,
+            )
+
+            ServerLatencyState.Idle -> Text(
+                text = "Ping",
+                style = MaterialTheme.typography.labelSmall,
+                color = scheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+
+            ServerLatencyState.Unavailable -> Unit
+        }
+    }
+}
+
+@Composable
+private fun PingSignalBars(
+    filledBars: Int,
+    activeColor: Color,
+    inactiveColor: Color,
+) {
+    Canvas(Modifier.size(width = 12.dp, height = 10.dp)) {
+        val barCount = 4
+        val gap = 1.4.dp.toPx()
+        val barWidth = (size.width - gap * (barCount - 1)) / barCount
+        for (i in 0 until barCount) {
+            val fraction = 0.32f + i * 0.22f
+            val barHeight = size.height * fraction
+            val left = i * (barWidth + gap)
+            drawRoundRect(
+                color = if (i < filledBars) activeColor else inactiveColor,
+                topLeft = Offset(left, size.height - barHeight),
+                size = Size(barWidth, barHeight),
+                cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx()),
+            )
+        }
     }
 }
 
