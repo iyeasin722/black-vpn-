@@ -157,7 +157,7 @@ fun PrivacyScreen(
                 )
                 Text(
                     text = "Blocks supported advertising and tracking domains through a filtering DNS " +
-                        "resolver while RewireVPN is connected. DNS filtering cannot block every ad.",
+                        "resolver while Black VPN is connected. DNS filtering cannot block every ad.",
                     style = MaterialTheme.typography.bodySmall,
                     color = secondary,
                     modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = TahmidxSpacing.sm),
@@ -212,11 +212,11 @@ fun PrivacyScreen(
                     Text(
                         text = when (killSwitch) {
                             KillSwitchStatus.ACTIVE ->
-                                "Android lockdown is active for RewireVPN. Traffic is blocked whenever the tunnel is down."
+                                "Android lockdown is active for Black VPN. Traffic is blocked whenever the tunnel is down."
                             KillSwitchStatus.SETUP_REQUIRED ->
                                 "Always-on VPN is configured, but lockdown is off. Enable “Block connections without VPN” in Android."
                             KillSwitchStatus.OFF ->
-                                "Android controls the real kill switch. Enable Always-on VPN and “Block connections without VPN” for RewireVPN in system settings."
+                                "Android controls the real kill switch. Enable Always-on VPN and “Block connections without VPN” for Black VPN in system settings."
                             KillSwitchStatus.UNAVAILABLE ->
                                 "The system VPN settings could not be read while the VPN service is stopped. Connect once or open Android VPN settings to check."
                         },

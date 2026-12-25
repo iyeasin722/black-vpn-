@@ -56,6 +56,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.tahmidx.vpn.data.AutoConnectTarget
 import com.tahmidx.vpn.data.CatalogResult
 import com.tahmidx.vpn.data.CatalogServer
 import com.tahmidx.vpn.data.DataStoreLastServerStore
@@ -68,12 +69,20 @@ import com.tahmidx.vpn.data.social.SocialPlatform
 import com.tahmidx.vpn.privacy.KillSwitchStatus
 import com.tahmidx.vpn.privacy.PrivacyPreferences
 import com.tahmidx.vpn.privacy.SplitMode
+import com.tahmidx.vpn.data.protocol.DataStoreProtocolPreferencesStore
+import com.tahmidx.vpn.data.protocol.VpnProtocol
+import com.tahmidx.vpn.ui.components.ImportProfileDialog
+import com.tahmidx.vpn.ui.components.PasteProfileDialog
+import com.tahmidx.vpn.ui.components.QrScannerScreen
 import com.tahmidx.vpn.ui.privacy.PrivacyViewModel
+import com.tahmidx.vpn.ui.protocol.ProtocolViewModel
 import com.tahmidx.vpn.ui.screens.DnsPickerScreen
 import com.tahmidx.vpn.ui.screens.PrivacyScreen
+import com.tahmidx.vpn.ui.screens.ProtocolScreen
 import com.tahmidx.vpn.ui.screens.SplitTunnelScreen
 import com.tahmidx.vpn.vpn.AutoServerFailures
 import com.tahmidx.vpn.vpn.AutoServerSelector
+import com.tahmidx.vpn.vpn.OpenVpnProtocolOverride
 import com.tahmidx.vpn.vpn.TunnelPolicy
 import com.tahmidx.vpn.ui.catalog.CatalogViewModel
 import com.tahmidx.vpn.ui.catalog.LoadState
@@ -86,7 +95,9 @@ import com.tahmidx.vpn.ui.navigation.AppDestination
 import com.tahmidx.vpn.ui.navigation.FloatingNavDock
 import com.tahmidx.vpn.ui.profile.ProfilePreparationState
 import com.tahmidx.vpn.ui.profile.ProfilePreparationViewModel
+import com.tahmidx.vpn.ui.locations.LatencyViewModel
 import com.tahmidx.vpn.ui.locations.LocationsViewModel
+import com.tahmidx.vpn.vpn.StartupAutoConnectPolicy
 import com.tahmidx.vpn.ui.screens.HomeScreen
 import com.tahmidx.vpn.ui.screens.LocationsScreen
 import com.tahmidx.vpn.ui.screens.SettingsScreen
@@ -107,8 +118,10 @@ import com.tahmidx.vpn.vpn.VpnConnectionManager
 import com.tahmidx.vpn.vpn.VpnConnectionState
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 class MainActivity : ComponentActivity() {
     private val quickAction = MutableStateFlow(QuickAction.None)
@@ -161,6 +174,9 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
     var pendingSwitchServerId by remember { mutableStateOf<Long?>(null) }
     val locationsViewModel: LocationsViewModel = viewModel()
     val locationsUiState by locationsViewModel.state.collectAsStateWithLifecycle()
+    val sharedLatencyViewModel: LatencyViewModel = viewModel()
+    val sharedLatencies by sharedLatencyViewModel.latencies.collectAsStateWithLifecycle()
+    var startupAutoConnectAttempted by rememberSaveable { mutableStateOf(false) }
     val context = LocalContext.current
     val pendingQuickAction by quickAction.collectAsStateWithLifecycle()
     val lastServerStore = remember { DataStoreLastServerStore(context.applicationContext) }
@@ -177,18 +193,24 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
     val killSwitchStatus by privacyViewModel.killSwitch.collectAsStateWithLifecycle()
     val installedApps by privacyViewModel.apps.collectAsStateWithLifecycle()
     var privacyRoute by remember { mutableStateOf<PrivacyRoute?>(null) }
+    var showProtocolScreen by remember { mutableStateOf(false) }
     var appliedPrivacyFingerprint by remember { mutableStateOf(privacy.fingerprint()) }
 
-    BackHandler(enabled = privacyRoute != null || destination != AppDestination.Home) {
-        if (privacyRoute != null) {
-            privacyRoute = if (privacyRoute == PrivacyRoute.MAIN) null else PrivacyRoute.MAIN
-        } else {
-            destination = AppDestination.Home
+    BackHandler(enabled = showProtocolScreen || privacyRoute != null || destination != AppDestination.Home) {
+        when {
+            showProtocolScreen -> showProtocolScreen = false
+            privacyRoute != null -> privacyRoute = if (privacyRoute == PrivacyRoute.MAIN) null else PrivacyRoute.MAIN
+            else -> destination = AppDestination.Home
         }
     }
 
     val appContext = context.applicationContext
     val serverPreferencesStore = remember { DataStoreServerPreferencesStore(appContext) }
+    val protocolPreferencesStore = remember { DataStoreProtocolPreferencesStore(appContext) }
+    val protocolViewModel: ProtocolViewModel = viewModel(
+        factory = ProtocolViewModel.factory(protocolPreferencesStore),
+    )
+    val protocolUiState by protocolViewModel.state.collectAsStateWithLifecycle()
     val repository = remember { LocalCatalogRepository(EncryptedProfileStore(appContext)) }
     val viewModel: CatalogViewModel = viewModel(
         factory = CatalogViewModel.factory(repository, serverPreferencesStore),
@@ -197,6 +219,38 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
     val importScope = rememberCoroutineScope()
     var profileMessage by remember { mutableStateOf<String?>(null) }
     var deleteProfileId by remember { mutableStateOf<Long?>(null) }
+    var showImportDialog by remember { mutableStateOf(false) }
+    var showPasteDialog by remember { mutableStateOf(false) }
+    var pastePrefillContent by remember { mutableStateOf("") }
+    var pasteError by remember { mutableStateOf<String?>(null) }
+    var showQrScanner by remember { mutableStateOf(false) }
+    var hasCameraPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) ==
+                PackageManager.PERMISSION_GRANTED,
+        )
+    }
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        hasCameraPermission = granted
+    }
+    val importTextProfile: (String, String) -> Unit = { name, content ->
+        importScope.launch {
+            pasteError = null
+            val result = withContext(Dispatchers.IO) {
+                repository.import(name.trim().take(120).ifBlank { "Imported profile" }, content)
+            }
+            if (result == null) {
+                showPasteDialog = false
+                pastePrefillContent = ""
+                profileMessage = "Profile imported."
+                viewModel.refreshAll()
+            } else {
+                pasteError = result
+            }
+        }
+    }
     val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) importScope.launch {
             profileMessage = "Importing profile…"
@@ -326,7 +380,8 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
                 when (val result = repository.profile(candidate.id)) {
                     is CatalogResult.Success -> {
                         AutoServerFailures.health.markSuccess(candidate.id)
-                        VpnConnectionManager.setPendingProfile(result.value.toCharArray())
+                        val overridden = OpenVpnProtocolOverride.apply(result.value, protocolUiState.preferences)
+                        VpnConnectionManager.setPendingProfile(overridden.toCharArray())
                         TunnelPolicy.apply(privacy)
                         requestNotificationPermission()
                         val consent = VpnService.prepare(context)
@@ -370,7 +425,8 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
         if (server == null || profile == null) {
             VpnConnectionManager.reportError("The server is still preparing. Try again in a moment.")
         } else {
-            VpnConnectionManager.setPendingProfile(profile)
+            val overridden = OpenVpnProtocolOverride.applyChars(profile, protocolUiState.preferences)
+            VpnConnectionManager.setPendingProfile(overridden)
             VpnConnectionManager.markConnectionTarget(server.id)
             VpnConnectionManager.beginConnecting()
             TunnelPolicy.apply(privacy)
@@ -447,7 +503,8 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
             is ProfilePreparationState.Ready -> {
                 val profile = profileViewModel.takePreparedProfileChars(targetId) ?: return@LaunchedEffect
                 pendingDirectConnectServerId = null
-                VpnConnectionManager.setPendingProfile(profile)
+                val overridden = OpenVpnProtocolOverride.applyChars(profile, protocolUiState.preferences)
+                VpnConnectionManager.setPendingProfile(overridden)
                 VpnConnectionManager.markConnectionTarget(targetId)
                 VpnConnectionManager.beginConnecting()
                 TunnelPolicy.apply(privacy)
@@ -500,6 +557,49 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
         viewModel.restoreLastServer(targetId)
     }
     LaunchedEffect(
+        catalogState.autoConnectOnStartup,
+        catalogState.autoConnectTarget,
+        catalogState.servers,
+        lastServerLoaded,
+        lastServerId,
+        privacy.splitPolicyValid,
+        connectionState,
+        sharedLatencies,
+    ) {
+        val idle = connectionState is VpnConnectionState.Idle ||
+            connectionState is VpnConnectionState.Disconnected
+        val canAttempt = StartupAutoConnectPolicy.shouldAttempt(
+            enabled = catalogState.autoConnectOnStartup,
+            alreadyAttempted = startupAutoConnectAttempted,
+            isIdle = idle,
+            serversLoaded = lastServerLoaded && catalogState.servers is LoadState.Data,
+            splitPolicyValid = privacy.splitPolicyValid,
+            hasEligibleServer = eligibleServers.any(AutoServerSelector::isEligible),
+        )
+        if (!canAttempt) return@LaunchedEffect
+        startupAutoConnectAttempted = true
+        val liveLatencies = if (
+            catalogState.autoConnectTarget == AutoConnectTarget.FASTEST &&
+            sharedLatencies.isEmpty()
+        ) {
+            sharedLatencyViewModel.request(eligibleServers)
+            withTimeoutOrNull(1_800L) {
+                sharedLatencyViewModel.latencies.first { it.isNotEmpty() }
+            } ?: sharedLatencyViewModel.latencies.value
+        } else {
+            sharedLatencies
+        }
+        val target = StartupAutoConnectPolicy.chooseTarget(
+            target = catalogState.autoConnectTarget,
+            candidates = eligibleServers,
+            lastConnectedServerId = lastServerId,
+            latencies = liveLatencies,
+        ) ?: return@LaunchedEffect
+        viewModel.selectServer(target)
+        pendingSwitchServerId = null
+        pendingDirectConnectServerId = target.id
+    }
+    LaunchedEffect(
         pendingSwitchServerId,
         preparation,
         connectionState,
@@ -532,7 +632,8 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
             ServerSwitchAction.Connect -> {
                 val profile = profileViewModel.takePreparedProfileChars(targetId)
                 if (profile != null) {
-                    VpnConnectionManager.setPendingProfile(profile)
+                    val overridden = OpenVpnProtocolOverride.applyChars(profile, protocolUiState.preferences)
+                    VpnConnectionManager.setPendingProfile(overridden)
                     VpnConnectionManager.markConnectionTarget(targetId)
                     VpnConnectionManager.beginConnecting()
                     requestNotificationPermission()
@@ -642,7 +743,7 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
     val dockBottomInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val blurSupported = rememberBackdropBlurSupported()
     var dockBounds by remember { mutableStateOf<Rect?>(null) }
-    val showDock = privacyRoute == null
+    val showDock = privacyRoute == null && !showProtocolScreen && !showQrScanner
     LaunchedEffect(showDock) {
         if (!showDock) dockBounds = null
     }
@@ -733,6 +834,12 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
                             },
                             contentPadding = contentPadding,
                             serversState = catalogState.servers,
+                            protocolLabel = if (protocolUiState.preferences.protocol == VpnProtocol.WIREGUARD) {
+                                "WireGuard · pending"
+                            } else {
+                                protocolUiState.preferences.summaryLabel
+                            },
+                            onOpenProtocol = { showProtocolScreen = true },
                         )
 
                         AppDestination.Locations -> LocationsScreen(
@@ -797,7 +904,7 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
                             onToggleFavorite = viewModel::toggleFavorite,
                             onRetry = viewModel::refreshAll,
                             onLoadMore = viewModel::loadMoreServers,
-                            onImport = { importLauncher.launch(arrayOf("application/x-openvpn-profile", "application/octet-stream", "text/plain")) },
+                            onImport = { showImportDialog = true },
                             onDeleteSelected = { deleteProfileId = catalogState.selectedServer?.id },
                             profileMessage = profileMessage,
                             contentPadding = contentPadding,
@@ -826,6 +933,12 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
                             onOpenPrivacy = { privacyRoute = PrivacyRoute.MAIN },
                             onOpenLocations = { destination = AppDestination.Locations },
                             contentPadding = contentPadding,
+                            protocolSummary = protocolUiState.preferences.summaryLabel,
+                            onOpenProtocol = { showProtocolScreen = true },
+                            autoConnectOnStartup = catalogState.autoConnectOnStartup,
+                            autoConnectTarget = catalogState.autoConnectTarget,
+                            onAutoConnectOnStartupChanged = viewModel::setAutoConnectOnStartup,
+                            onAutoConnectTargetChanged = viewModel::setAutoConnectTarget,
                         )
                     }
                 }
@@ -924,6 +1037,81 @@ private fun TahmidxVpnApp(quickAction: MutableStateFlow<QuickAction>) {
                         )
                     }
                 }
+            }
+
+            if (showProtocolScreen) {
+                RewireBackgroundBox(Modifier.fillMaxSize()) {
+                    ProtocolScreen(
+                        uiState = protocolUiState,
+                        connectionState = connectionState,
+                        onBack = { showProtocolScreen = false },
+                        onSelectProtocol = protocolViewModel::selectProtocol,
+                        onSelectTransport = protocolViewModel::selectOpenVpnTransport,
+                        onUseCustomPortChange = protocolViewModel::setUseCustomPort,
+                        onPortInputChange = protocolViewModel::onPortInputChange,
+                        onSelectPresetPort = protocolViewModel::selectPresetPort,
+                        onApplyCustomPort = protocolViewModel::applyCustomPort,
+                        onResetDefaultPort = protocolViewModel::resetDefaultPort,
+                    )
+                }
+            }
+
+            if (showImportDialog) {
+                ImportProfileDialog(
+                    onDismiss = { showImportDialog = false },
+                    onPickFile = {
+                        showImportDialog = false
+                        importLauncher.launch(
+                            arrayOf("application/x-openvpn-profile", "application/octet-stream", "text/plain"),
+                        )
+                    },
+                    onPasteText = {
+                        showImportDialog = false
+                        pastePrefillContent = ""
+                        pasteError = null
+                        showPasteDialog = true
+                    },
+                    onScanQr = {
+                        showImportDialog = false
+                        hasCameraPermission = ContextCompat.checkSelfPermission(
+                            context,
+                            Manifest.permission.CAMERA,
+                        ) == PackageManager.PERMISSION_GRANTED
+                        showQrScanner = true
+                        if (!hasCameraPermission) {
+                            runCatching { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }
+                        }
+                    },
+                )
+            }
+
+            if (showPasteDialog) {
+                PasteProfileDialog(
+                    initialContent = pastePrefillContent,
+                    errorMessage = pasteError,
+                    onDismiss = {
+                        showPasteDialog = false
+                        pastePrefillContent = ""
+                        pasteError = null
+                    },
+                    onSubmit = importTextProfile,
+                )
+            }
+
+            if (showQrScanner) {
+                QrScannerScreen(
+                    hasCameraPermission = hasCameraPermission,
+                    onRequestPermission = {
+                        runCatching { cameraPermissionLauncher.launch(Manifest.permission.CAMERA) }
+                    },
+                    onDismiss = { showQrScanner = false },
+                    onQrDecoded = { payload ->
+                        showQrScanner = false
+                        pastePrefillContent = payload
+                        pasteError = null
+                        showPasteDialog = true
+                    },
+                )
             }
         }
         }

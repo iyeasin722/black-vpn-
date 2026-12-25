@@ -488,7 +488,7 @@ fun SplitTunnelScreen(
         ) {
             RewirePageHeader(
                 title = "Split tunnelling",
-                subtitle = "Choose which apps use RewireVPN",
+                subtitle = "Choose which apps use Black VPN",
                 onBack = onBack,
             )
 
@@ -520,7 +520,7 @@ fun SplitTunnelScreen(
                 }
                 Text(
                     text = when (preferences.splitMode) {
-                        SplitMode.ALL -> "Every eligible app is routed through RewireVPN."
+                        SplitMode.ALL -> "Every eligible app is routed through Black VPN."
                         SplitMode.EXCLUDE -> "Selected apps bypass the VPN."
                         SplitMode.ONLY -> "Only selected apps use the VPN."
                     },
@@ -629,7 +629,7 @@ fun SplitTunnelScreen(
             } else {
                 Spacer(Modifier.height(TahmidxSpacing.sm))
                 Text(
-                    text = "Every eligible app is routed through RewireVPN. Select Exclude or Only to manage individual applications.",
+                    text = "Every eligible app is routed through Black VPN. Select Exclude or Only to manage individual applications.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = secondary,
                     modifier = Modifier.padding(vertical = 4.dp),

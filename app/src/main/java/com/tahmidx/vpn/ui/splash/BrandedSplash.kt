@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,7 +21,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import com.tahmidx.vpn.R
@@ -76,7 +77,6 @@ fun BrandedSplashHost(
 
 @Composable
 private fun SplashMark() {
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Box(
         Modifier
             .fillMaxSize()
@@ -84,11 +84,11 @@ private fun SplashMark() {
         contentAlignment = Alignment.Center,
     ) {
         Image(
-            painter = painterResource(
-                if (dark) R.drawable.ic_splash_mark else R.drawable.ic_splash_mark_light,
-            ),
+            painter = painterResource(R.drawable.ic_home_brand),
             contentDescription = null,
-            modifier = Modifier.size(148.dp),
+            modifier = Modifier
+                .size(136.dp)
+                .clip(RoundedCornerShape(32.dp)),
         )
     }
 }

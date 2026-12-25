@@ -7,8 +7,8 @@
     <string name="vpn_notification_speed_unavailable">Connected · speed unavailable</string>
     <string name="vpn_engine_unavailable">VPN engine setup is not available yet.</string>
     <string name="social_brand_title">Black VPN community</string>
-    <string name="social_brand_tagline">By TahmidX Rewire</string>
-    <string name="settings_about_supporting">Black VPN · TahmidX Rewire</string>
+    <string name="social_brand_tagline">Private encrypted tunneling</string>
+    <string name="settings_about_supporting">Black VPN · Open Source Edition</string>
     <string name="privacy_title">Privacy &amp; Protection</string>
     <string name="privacy_subtitle">Ad blocking, DNS, split tunnelling and kill switch</string>
 </resources>

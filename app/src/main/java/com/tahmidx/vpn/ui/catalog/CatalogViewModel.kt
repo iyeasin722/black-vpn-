@@ -29,6 +29,8 @@ data class CatalogUiState(
     val selectionMode: ServerSelectionMode = ServerSelectionMode.AUTO,
     val manualServerId: Long? = null,
     val favoriteServerIds: Set<Long> = emptySet(),
+    val autoConnectOnStartup: Boolean = false,
+    val autoConnectTarget: AutoConnectTarget = AutoConnectTarget.LAST_USED,
 )
 
 /**
@@ -65,6 +67,8 @@ class CatalogViewModel(
             selectionMode = mutableState.value.selectionMode,
             manualServerId = mutableState.value.manualServerId,
             favoriteServerIds = mutableState.value.favoriteServerIds,
+            autoConnectOnStartup = mutableState.value.autoConnectOnStartup,
+            autoConnectTarget = mutableState.value.autoConnectTarget,
         )
         viewModelScope.launch { loadConfig() }
         viewModelScope.launch { loadCountries() }
@@ -134,6 +138,16 @@ class CatalogViewModel(
         viewModelScope.launch { serverPreferences.setFavorite(serverId, favorite) }
     }
 
+    fun setAutoConnectOnStartup(enabled: Boolean) {
+        mutableState.update { it.copy(autoConnectOnStartup = enabled) }
+        viewModelScope.launch { serverPreferences.setAutoConnectOnStartup(enabled) }
+    }
+
+    fun setAutoConnectTarget(target: AutoConnectTarget) {
+        mutableState.update { it.copy(autoConnectTarget = target) }
+        viewModelScope.launch { serverPreferences.setAutoConnectTarget(target) }
+    }
+
     /** Runs the one-time Automatic/Manual upgrade migration. */
     fun initializeSelection(lastConnectedServerId: Long?) {
         viewModelScope.launch {
@@ -188,6 +202,8 @@ class CatalogViewModel(
                 selectionMode = mode,
                 manualServerId = prefs.manualServerId,
                 favoriteServerIds = prefs.favoriteServerIds,
+                autoConnectOnStartup = prefs.autoConnectOnStartup,
+                autoConnectTarget = prefs.autoConnectTarget,
                 selectedServer = selected,
                 rememberedServerMessage = if (mode == ServerSelectionMode.AUTO) null else state.rememberedServerMessage,
             )

@@ -258,7 +258,7 @@ class TahmidxVpnService : VpnService() {
                 if (profile == null) {
                     phase.onFinished()
                     VpnConnectionManager.reportError(
-                        "Quick connect could not start. Open Rewire VPN to finish setup.",
+                        "Quick connect could not start. Open Black VPN to finish setup.",
                     )
                     if (lastStartId == startId) {
                         stopForegroundCompat()

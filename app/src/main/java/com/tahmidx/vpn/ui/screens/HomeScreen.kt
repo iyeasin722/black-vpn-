@@ -1,6 +1,8 @@
 package com.tahmidx.vpn.ui.screens
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -36,6 +39,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +100,8 @@ fun HomeScreen(
     onRetryCatalog: () -> Unit,
     contentPadding: PaddingValues,
     serversState: LoadState<List<CatalogServer>> = LoadState.Loading,
+    protocolLabel: String = "OpenVPN · UDP · 1194",
+    onOpenProtocol: () -> Unit = {},
 ) {
     val accent = LocalRewireAccent.current
     val automatic = selectionMode == ServerSelectionMode.AUTO
@@ -195,7 +201,7 @@ fun HomeScreen(
         ) {
             Spacer(Modifier.height(4.dp))
 
-            // Compact brand bar.
+            // Compact brand bar with tappable protocol & port status pill.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -210,6 +216,12 @@ fun HomeScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.width(8.dp))
+                ProtocolStatusPill(
+                    label = protocolLabel,
+                    connected = connected,
+                    onClick = onOpenProtocol,
                 )
             }
             Spacer(Modifier.height(6.dp))
@@ -383,6 +395,46 @@ fun HomeScreen(
             Spacer(Modifier.height(TahmidxSpacing.lg))
         }
         }
+    }
+}
+
+@Composable
+private fun ProtocolStatusPill(
+    label: String,
+    connected: Boolean,
+    onClick: () -> Unit,
+) {
+    val accent = LocalRewireAccent.current
+    val scheme = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .testTag("home_protocol_pill")
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(999.dp))
+            .background(scheme.surfaceVariant.copy(alpha = 0.55f))
+            .border(
+                width = 1.dp,
+                color = if (connected) accent.fill.copy(alpha = 0.55f) else scheme.outlineVariant.copy(alpha = 0.7f),
+                shape = RoundedCornerShape(999.dp),
+            )
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp),
+    ) {
+        Box(
+            Modifier
+                .size(6.dp)
+                .clip(CircleShape)
+                .background(if (connected) accent.fill else scheme.onSurfaceVariant.copy(alpha = 0.7f)),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = scheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

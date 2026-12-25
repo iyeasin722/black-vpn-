@@ -1,6 +1,7 @@
 package com.tahmidx.vpn.data
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -14,11 +15,18 @@ private val Context.serverPreferencesContext by preferencesDataStore("server_pre
 
 enum class ServerSelectionMode { AUTO, MANUAL }
 
+enum class AutoConnectTarget(val label: String, val description: String) {
+    FASTEST("Fastest", "Connect to the lowest-latency reachable server on launch"),
+    LAST_USED("Last used", "Reconnect to your most recently used server on launch"),
+}
+
 data class ServerPreferencesState(
     /** null means this installation has not been migrated yet. */
     val mode: ServerSelectionMode? = null,
     val manualServerId: Long? = null,
     val favoriteServerIds: Set<Long> = emptySet(),
+    val autoConnectOnStartup: Boolean = false,
+    val autoConnectTarget: AutoConnectTarget = AutoConnectTarget.LAST_USED,
 ) {
     val effectiveMode: ServerSelectionMode get() = mode ?: ServerSelectionMode.AUTO
 }
@@ -30,6 +38,8 @@ interface ServerPreferencesStore {
     suspend fun setManual(serverId: Long)
     suspend fun setFavorite(serverId: Long, favorite: Boolean)
     suspend fun setFavorites(serverIds: Set<Long>)
+    suspend fun setAutoConnectOnStartup(enabled: Boolean) {}
+    suspend fun setAutoConnectTarget(target: AutoConnectTarget) {}
 }
 
 class DataStoreServerPreferencesStore(context: Context) : ServerPreferencesStore {
@@ -40,6 +50,10 @@ class DataStoreServerPreferencesStore(context: Context) : ServerPreferencesStore
             mode = stored[MODE]?.let { raw -> ServerSelectionMode.entries.firstOrNull { it.name == raw } },
             manualServerId = stored[MANUAL_SERVER_ID],
             favoriteServerIds = stored[FAVORITE_SERVER_IDS]?.mapNotNull { it.toLongOrNull() }?.toSet() ?: emptySet(),
+            autoConnectOnStartup = stored[AUTO_CONNECT_ON_STARTUP] ?: false,
+            autoConnectTarget = stored[AUTO_CONNECT_TARGET]?.let { raw ->
+                AutoConnectTarget.entries.firstOrNull { it.name == raw }
+            } ?: AutoConnectTarget.LAST_USED,
         )
     }
 
@@ -88,10 +102,20 @@ class DataStoreServerPreferencesStore(context: Context) : ServerPreferencesStore
         dataStore.edit { it[FAVORITE_SERVER_IDS] = serverIds.map { id -> id.toString() }.toSet() }
     }
 
+    override suspend fun setAutoConnectOnStartup(enabled: Boolean) {
+        dataStore.edit { it[AUTO_CONNECT_ON_STARTUP] = enabled }
+    }
+
+    override suspend fun setAutoConnectTarget(target: AutoConnectTarget) {
+        dataStore.edit { it[AUTO_CONNECT_TARGET] = target.name }
+    }
+
     private companion object {
         val MODE = stringPreferencesKey("selection_mode")
         val MANUAL_SERVER_ID = longPreferencesKey("manual_server_id")
         val FAVORITE_SERVER_IDS = stringSetPreferencesKey("favorite_server_ids")
+        val AUTO_CONNECT_ON_STARTUP = booleanPreferencesKey("auto_connect_on_startup")
+        val AUTO_CONNECT_TARGET = stringPreferencesKey("auto_connect_target")
     }
 }
 
@@ -128,6 +152,14 @@ class InMemoryServerPreferencesStore(
 
     override suspend fun setFavorites(serverIds: Set<Long>) {
         mutable.value = mutable.value.copy(favoriteServerIds = serverIds)
+    }
+
+    override suspend fun setAutoConnectOnStartup(enabled: Boolean) {
+        mutable.value = mutable.value.copy(autoConnectOnStartup = enabled)
+    }
+
+    override suspend fun setAutoConnectTarget(target: AutoConnectTarget) {
+        mutable.value = mutable.value.copy(autoConnectTarget = target)
     }
 }
 

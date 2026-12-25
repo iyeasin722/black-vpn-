@@ -17,11 +17,7 @@ import com.tahmidx.vpn.R
 import com.tahmidx.vpn.ui.theme.BrandPalette
 
 /**
- * Home header mark: the official RewireVPN symbol on its Carbon Black field.
- *
- * The mark always keeps the Carbon Black field, including in the light theme,
- * because the Porcelain White Return Stop would otherwise disappear on a light
- * surface. That is the supplied platform composition, not a recolour.
+ * Home header mark: the Black VPN shield emblem on its Carbon Black field.
  */
 @Composable
 fun BrandLogo(
@@ -35,13 +31,13 @@ fun BrandLogo(
         modifier = modifier.size(size),
     ) {
         Box(
-            modifier = Modifier.fillMaxSize().padding(size * 0.06f),
+            modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center,
         ) {
             Image(
                 painter = painterResource(R.drawable.ic_home_brand),
                 contentDescription = contentDescription,
-                contentScale = ContentScale.Fit,
+                contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
         }

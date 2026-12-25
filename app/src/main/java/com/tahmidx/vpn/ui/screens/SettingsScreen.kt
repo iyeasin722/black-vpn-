@@ -1,5 +1,10 @@
 package com.tahmidx.vpn.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,11 +17,13 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tahmidx.vpn.BuildConfig
 import com.tahmidx.vpn.R
+import com.tahmidx.vpn.data.AutoConnectTarget
 import com.tahmidx.vpn.data.ServerSelectionMode
 import com.tahmidx.vpn.data.social.SocialPlatform
 import com.tahmidx.vpn.ui.components.RewireChip
@@ -52,6 +59,12 @@ fun SettingsScreen(
     onOpenPrivacy: () -> Unit,
     onOpenLocations: () -> Unit,
     contentPadding: PaddingValues,
+    protocolSummary: String = "OpenVPN · UDP · 1194",
+    onOpenProtocol: () -> Unit = {},
+    autoConnectOnStartup: Boolean = false,
+    autoConnectTarget: AutoConnectTarget = AutoConnectTarget.LAST_USED,
+    onAutoConnectOnStartupChanged: (Boolean) -> Unit = {},
+    onAutoConnectTargetChanged: (AutoConnectTarget) -> Unit = {},
 ) {
     val accent = LocalRewireAccent.current
     val secondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -132,6 +145,53 @@ fun SettingsScreen(
             statusColor = if (selectionMode == ServerSelectionMode.AUTO) accent.content else secondary,
             onClick = onOpenLocations,
         )
+        RewireDivider(startInset = 0)
+        RewireSettingRow(
+            iconRes = R.drawable.ic_network,
+            title = "Protocol & Port",
+            subtitle = "WireGuard, OpenVPN (UDP/TCP), and custom port override",
+            status = protocolSummary,
+            statusColor = secondary,
+            onClick = onOpenProtocol,
+        )
+        RewireDivider(startInset = 0)
+        RewireSettingRow(
+            iconRes = R.drawable.ic_power,
+            title = "Auto-connect on startup",
+            subtitle = if (autoConnectOnStartup) {
+                autoConnectTarget.description
+            } else {
+                "Connect automatically when Black VPN opens"
+            },
+            trailing = {
+                RewireSwitch(
+                    checked = autoConnectOnStartup,
+                    onCheckedChange = onAutoConnectOnStartupChanged,
+                    modifier = Modifier.testTag("settings_auto_connect_switch"),
+                )
+            },
+        )
+        AnimatedVisibility(
+            visible = autoConnectOnStartup,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut(),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(TahmidxSpacing.xs),
+            ) {
+                AutoConnectTarget.entries.forEach { target ->
+                    RewireChip(
+                        label = target.label,
+                        selected = autoConnectTarget == target,
+                        onClick = { onAutoConnectTargetChanged(target) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("settings_auto_connect_target_${target.name.lowercase()}"),
+                    )
+                }
+            }
+        }
 
         RewireSectionLabel("Updates")
         RewireDivider(startInset = 0)
