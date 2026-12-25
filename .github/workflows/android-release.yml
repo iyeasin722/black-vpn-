@@ -1,0 +1,175 @@
+name: Android Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build Android Release APK & AAB
+    runs-on: windows-latest
+    timeout-minutes: 75
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+
+      - name: Locate preinstalled Android SDK
+        shell: pwsh
+        run: |
+          $candidates = @($env:ANDROID_HOME, $env:ANDROID_SDK_ROOT, 'C:\Android\android-sdk') | Where-Object { $_ -and (Test-Path $_) }
+          if (-not $candidates) { throw 'Android SDK not found on runner' }
+          $sdk = $candidates[0]
+          "ANDROID_HOME=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ANDROID_SDK_ROOT=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Using Android SDK: $sdk"
+
+      - name: Install pinned Android SDK components
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $sdkmanager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Recurse -Filter sdkmanager.bat -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
+          if (-not $sdkmanager) { throw 'sdkmanager.bat not found in Android SDK cmdline-tools' }
+          1..100 | ForEach-Object { 'y' } | & $sdkmanager.FullName --sdk_root=$sdk --licenses
+          & $sdkmanager.FullName --sdk_root=$sdk "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
+          if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
+
+      - name: Build pinned native OpenVPN engines (ARM64 + ARMv7)
+        shell: pwsh
+        run: |
+          $sdk = $env:ANDROID_HOME
+          $ndk = Join-Path $sdk 'ndk\27.0.12077973'
+          $cmake = Join-Path $sdk 'cmake\3.22.1\bin\cmake.exe'
+          $ninja = Join-Path $sdk 'cmake\3.22.1\bin\ninja.exe'
+          Set-Location third_party
+          ./build-mbedtls-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls arm64-v8a failed with exit code $LASTEXITCODE" }
+          ./build-openvpn3-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 arm64-v8a failed with exit code $LASTEXITCODE" }
+          ./build-mbedtls-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls armeabi-v7a failed with exit code $LASTEXITCODE" }
+          ./build-openvpn3-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 armeabi-v7a failed with exit code $LASTEXITCODE" }
+
+      - name: Configure optional release signing from secrets
+        shell: pwsh
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if ($env:KEYSTORE_BASE64 -and $env:KEYSTORE_PASSWORD -and $env:KEY_ALIAS -and $env:KEY_PASSWORD) {
+            $keystorePath = Join-Path $env:RUNNER_TEMP 'release-upload.jks'
+            $propsPath = Join-Path $env:RUNNER_TEMP 'release-signing.properties'
+            [IO.File]::WriteAllBytes($keystorePath, [Convert]::FromBase64String($env:KEYSTORE_BASE64))
+            $escapedStorePath = $keystorePath -replace '\\', '/'
+            @(
+              "storeFile=$escapedStorePath"
+              "storePassword=$($env:KEYSTORE_PASSWORD)"
+              "keyAlias=$($env:KEY_ALIAS)"
+              "keyPassword=$($env:KEY_PASSWORD)"
+            ) | Out-File -FilePath $propsPath -Encoding ascii
+            "TAHMIDX_SIGNING_PROPERTIES=$propsPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            "RELEASE_APK_NAME=app-release.apk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host 'Release signing configured from repository secrets.'
+          } else {
+            "RELEASE_APK_NAME=app-release-unsigned.apk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+            Write-Host 'Release signing secrets not set; building unsigned release APK and AAB.'
+          }
+
+      - name: Test and build release APK & AAB
+        shell: pwsh
+        run: |
+          ./gradlew.bat :app:testDebugUnitTest :app:assembleRelease :app:bundleRelease --no-daemon --console=plain
+          if ($LASTEXITCODE -ne 0) { throw "Gradle release build failed with exit code $LASTEXITCODE" }
+          $apkSource = Join-Path 'app/build/outputs/apk/release' $env:RELEASE_APK_NAME
+          $aabSource = 'app/build/outputs/bundle/release/app-release.aab'
+          if (-not (Test-Path -LiteralPath $apkSource)) { throw "Missing release APK at $apkSource" }
+          if (-not (Test-Path -LiteralPath $aabSource)) { throw "Missing release AAB at $aabSource" }
+          New-Item -ItemType Directory -Force -Path '.build-outputs', 'APK_DOWNLOAD' | Out-Null
+          Copy-Item -LiteralPath $apkSource -Destination (Join-Path '.build-outputs' $env:RELEASE_APK_NAME) -Force
+          Copy-Item -LiteralPath $apkSource -Destination (Join-Path 'APK_DOWNLOAD' $env:RELEASE_APK_NAME) -Force
+          Copy-Item -LiteralPath $aabSource -Destination '.build-outputs/app-release.aab' -Force
+          Copy-Item -LiteralPath $aabSource -Destination 'APK_DOWNLOAD/app-release.aab' -Force
+
+      - name: Verify release APK & AAB (> 1 MB)
+        shell: pwsh
+        run: |
+          $minBytes = 1MB
+          $checks = @(
+            @{
+              Source = (Join-Path 'app/build/outputs/apk/release' $env:RELEASE_APK_NAME)
+              Copies = @(
+                (Join-Path '.build-outputs' $env:RELEASE_APK_NAME),
+                (Join-Path 'APK_DOWNLOAD' $env:RELEASE_APK_NAME)
+              )
+            },
+            @{
+              Source = 'app/build/outputs/bundle/release/app-release.aab'
+              Copies = @('.build-outputs/app-release.aab', 'APK_DOWNLOAD/app-release.aab')
+            }
+          )
+          foreach ($item in $checks) {
+            $source = $item.Source
+            if (-not (Test-Path -LiteralPath $source)) { throw "Missing built artifact: $source" }
+            $sourceSize = (Get-Item -LiteralPath $source).Length
+            if ($sourceSize -le $minBytes) {
+              throw "Artifact is too small at ${source}: $sourceSize bytes (must exceed $minBytes bytes)"
+            }
+            $sourceHash = (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash
+            Write-Host ("Source verified: {0} ({1:N0} bytes, SHA256 {2})" -f $source, $sourceSize, $sourceHash)
+            foreach ($copy in $item.Copies) {
+              if (-not (Test-Path -LiteralPath $copy)) { throw "Missing copied artifact: $copy" }
+              $copySize = (Get-Item -LiteralPath $copy).Length
+              if ($copySize -ne $sourceSize) {
+                throw "Size mismatch at $copy ($copySize vs $sourceSize)"
+              }
+              $copyHash = (Get-FileHash -LiteralPath $copy -Algorithm SHA256).Hash
+              if ($copyHash -ne $sourceHash) {
+                throw "SHA256 mismatch at $copy ($copyHash vs $sourceHash)"
+              }
+              Write-Host ("Copy verified: {0} ({1:N0} bytes, SHA256 {2})" -f $copy, $copySize, $copyHash)
+            }
+          }
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: black-vpn-release
+          path: |
+            APK_DOWNLOAD/${{ env.RELEASE_APK_NAME }}
+            APK_DOWNLOAD/app-release.aab
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish GitHub Release on version tags
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            APK_DOWNLOAD/${{ env.RELEASE_APK_NAME }}
+            APK_DOWNLOAD/app-release.aab
+
+      - name: Clean up temporary signing files
+        if: always()
+        shell: pwsh
+        run: |
+          foreach ($tempFile in 'release-upload.jks', 'release-signing.properties') {
+            $path = Join-Path $env:RUNNER_TEMP $tempFile
+            if (Test-Path -LiteralPath $path) {
+              Remove-Item -LiteralPath $path -Force
+            }
+          }
