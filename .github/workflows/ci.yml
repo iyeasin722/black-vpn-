@@ -51,7 +51,7 @@ jobs:
           $sdk = $env:ANDROID_HOME
           $sdkmanager = Get-ChildItem (Join-Path $sdk 'cmdline-tools') -Recurse -Filter sdkmanager.bat -ErrorAction SilentlyContinue | Sort-Object FullName -Descending | Select-Object -First 1
           if (-not $sdkmanager) { throw 'sdkmanager.bat not found in Android SDK cmdline-tools' }
-          1..20 | ForEach-Object { 'y' } | & $sdkmanager.FullName --sdk_root=$sdk --licenses
+          1..100 | ForEach-Object { 'y' } | & $sdkmanager.FullName --sdk_root=$sdk --licenses
           & $sdkmanager.FullName --sdk_root=$sdk "platforms;android-35" "build-tools;35.0.0" "ndk;27.0.12077973" "cmake;3.22.1"
           if ($LASTEXITCODE -ne 0) { throw "sdkmanager failed with exit code $LASTEXITCODE" }
       - name: Build pinned native OpenVPN engines (ARM64 + ARMv7)
@@ -63,17 +63,40 @@ jobs:
           $ninja = Join-Path $sdk 'cmake\3.22.1\bin\ninja.exe'
           Set-Location third_party
           ./build-mbedtls-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls arm64-v8a failed with exit code $LASTEXITCODE" }
           ./build-openvpn3-arm64.ps1 -Abi arm64-v8a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 arm64-v8a failed with exit code $LASTEXITCODE" }
           ./build-mbedtls-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-mbedtls armeabi-v7a failed with exit code $LASTEXITCODE" }
           ./build-openvpn3-arm64.ps1 -Abi armeabi-v7a -NdkRoot $ndk -CmakePath $cmake -NinjaPath $ninja
+          if ($LASTEXITCODE -ne 0) { throw "build-openvpn3 armeabi-v7a failed with exit code $LASTEXITCODE" }
+      - name: Ensure debug keystore exists
+        shell: pwsh
+        run: |
+          if (-not (Test-Path 'debug.keystore')) {
+            keytool -genkeypair -noprompt `
+              -keystore debug.keystore `
+              -storepass android `
+              -alias androiddebugkey `
+              -keypass android `
+              -keyalg RSA `
+              -keysize 2048 `
+              -validity 10000 `
+              -dname "CN=Android Debug,O=Android,C=US"
+            if ($LASTEXITCODE -ne 0) { throw "keytool failed with exit code $LASTEXITCODE" }
+          }
       - name: Unit tests, lint and debug APK
         shell: pwsh
         run: |
-          ./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --console=plain
+          ./gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --no-daemon --console=plain -Dorg.gradle.jvmargs=-Xmx2048m
+          if ($LASTEXITCODE -ne 0) { throw "Gradle build failed with exit code $LASTEXITCODE" }
+          if (-not (Test-Path 'app/build/outputs/apk/debug/app-debug.apk')) {
+            throw 'Expected debug APK was not produced at app/build/outputs/apk/debug/app-debug.apk'
+          }
       - name: Upload debug APK (workflow artifact only)
         uses: actions/upload-artifact@v4
         with:
-          name: rewirevpn-open-source-debug-apk
+          name: black-vpn-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 7

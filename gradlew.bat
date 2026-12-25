@@ -41,5 +41,5 @@ exit /b 1
 
 :execute
 "%JAVA_EXE%" %DEFAULT_JVM_OPTS% %JAVA_OPTS% %GRADLE_OPTS% "-Dorg.gradle.appname=%~n0" -classpath "%CLASSPATH%" org.gradle.wrapper.GradleWrapperMain %*
-
-endlocal
+set "GRADLE_EXIT=%ERRORLEVEL%"
+endlocal & exit /b %GRADLE_EXIT%
