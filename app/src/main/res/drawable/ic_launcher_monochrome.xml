@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Single-color shield with lightning bolt cutout inside the 66dp safe zone for Android 13+ themed icons. -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:fillType="evenOdd"
+        android:pathData="M54,27L34,35.5V52.5C34,65.9 42.5,78.1 54,81.5C65.5,78.1 74,65.9 74,52.5V35.5L54,27ZM51.6,41H59.4L54.9,52.1H61.5L50.8,68.5L53.6,55.8H47.2L51.6,41Z" />
+</vector>
