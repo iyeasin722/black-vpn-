@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { ChevronLeft, ChevronRight, Info, Search, X } from 'lucide-react';
-import { countryFlagEmoji } from '../../lib/countryFlags';
+import { CountryFlagIcon } from '../CountryFlagIcon';
 import { SOCIAL_LINKS } from '../../lib/socialLinks';
 import { SocialPlatform } from '../../types/models';
 
@@ -29,25 +29,9 @@ export const CountryFlagBadge: React.FC<{
   code: string;
   countryName: string;
   size?: number;
-}> = ({ code, countryName, size = 30 }) => {
-  const flag = countryFlagEmoji(code);
-  return (
-    <div
-      className="shrink-0 flex items-center justify-center"
-      style={{ width: size, height: size }}
-      aria-label={countryName}
-      title={countryName}
-    >
-      {flag ? (
-        <span style={{ fontSize: size * 0.68, lineHeight: 1 }}>{flag}</span>
-      ) : (
-        <span className="text-[10px] font-semibold tracking-wider text-[var(--fg-secondary)] uppercase">
-          {code.slice(0, 3).toUpperCase()}
-        </span>
-      )}
-    </div>
-  );
-};
+}> = ({ code, countryName, size = 30 }) => (
+  <CountryFlagIcon code={code} countryName={countryName} size={size} />
+);
 
 export const RewireSectionLabel: React.FC<{
   children: React.ReactNode;

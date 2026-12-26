@@ -367,7 +367,7 @@ export const LocationsScreen: React.FC<LocationsScreenProps> = ({
                   className="w-full px-4 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[var(--bg-surface-variant)]/35 transition-colors"
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <CountryFlagBadge code={country.code} countryName={country.name} size={30} />
+                    <CountryFlagBadge code={country.code} countryName={country.name} size={32} />
                     <div className="min-w-0 flex flex-col">
                       <span className="text-[15px] font-semibold text-[var(--fg-primary)] truncate">
                         {country.name}
@@ -394,7 +394,7 @@ export const LocationsScreen: React.FC<LocationsScreenProps> = ({
 
                       return (
                         <div key={server.id}>
-                          {idx > 0 && <RewireDivider startInset={16} />}
+                          {idx > 0 && <RewireDivider startInset={56} />}
                           <div
                             onClick={() => onSelectServer(server)}
                             role="button"
@@ -411,6 +411,11 @@ export const LocationsScreen: React.FC<LocationsScreenProps> = ({
                                 : 'hover:bg-[var(--bg-surface-variant)]/35'
                             }`}
                           >
+                            <CountryFlagBadge
+                              code={server.country.code}
+                              countryName={server.country.name}
+                              size={28}
+                            />
                             <div className="flex-1 min-w-0 flex flex-col gap-0.5">
                               <span className="text-[14.5px] font-semibold text-[var(--fg-primary)] truncate">
                                 {server.name}
